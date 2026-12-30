@@ -10,6 +10,12 @@ against that target.
 
 ## [Unreleased]
 
+### Fixed
+
+- Use wrapping subtraction on `match_start` and `prev_match` across 32 KiB window slides
+  (`fill_window`, `deflate_slow`'s `TOO_FAR` check, and `tr_tally`), matching stock zlib 1.3.1's
+  unsigned `uInt` arithmetic instead of panicking with overflow in debug builds.
+
 ## [0.131.1] - 2026-06-27
 
 ### Changed
