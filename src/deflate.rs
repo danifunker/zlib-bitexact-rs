@@ -200,7 +200,12 @@ impl<'a> DeflateState<'a> {
             // If the window is almost full, move the upper half to the lower one.
             if self.strstart >= wsize + self.max_dist() {
                 self.window.copy_within(wsize..wsize + (wsize - more), 0);
-                self.match_start -= wsize;
+                // C `match_start` is unsigned (`uInt`) and wraps modulo 2^W when a stale
+                // `match_start` or a live deferred match at `cur_match == w_size - 1`
+                // (`strstart == w_size + max_dist - 1`, exact `MAX_DIST`) lies in the lower
+                // half of the window. In the live case it wraps to `(IPos)-1` (see zlib's
+                // `check_match`) and `deflate_slow` recovers the distance by wrapping sub.
+                self.match_start = self.match_start.wrapping_sub(wsize);
                 self.strstart -= wsize;
                 self.block_start -= wsize as isize;
                 if self.insert > self.strstart {
@@ -305,7 +310,12 @@ impl<'a> DeflateState<'a> {
             {
                 self.match_length = self.longest_match(hash_head);
                 // Z_DEFAULT_STRATEGY: drop a length-3 match that is too far (TOO_FAR).
-                if self.match_length == MIN_MATCH && self.strstart - self.match_start > TOO_FAR {
+                // Wrapping subtraction matches C `uInt`: if `longest_match` clamped
+                // `prev_length > MIN_MATCH` down to `lookahead == MIN_MATCH` without
+                // overwriting `match_start`, `match_start` may still hold wrapped `(IPos)-1`.
+                if self.match_length == MIN_MATCH
+                    && self.strstart.wrapping_sub(self.match_start) > TOO_FAR
+                {
                     self.match_length = MIN_MATCH - 1;
                 }
             }
@@ -314,8 +324,10 @@ impl<'a> DeflateState<'a> {
             if self.prev_length >= MIN_MATCH && self.match_length <= self.prev_length {
                 let max_insert = self.strstart + self.lookahead - MIN_MATCH;
 
+                // Wrapping subtraction recovers `MAX_DIST` when `prev_match` wrapped to
+                // `(IPos)-1` during `fill_window`'s window slide.
                 let bflush = self.tr_tally(
-                    self.strstart - 1 - self.prev_match,
+                    (self.strstart - 1).wrapping_sub(self.prev_match),
                     self.prev_length - MIN_MATCH,
                 );
 

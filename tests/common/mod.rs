@@ -32,6 +32,68 @@ pub fn repeated(src: &[u8], len: usize) -> Vec<u8> {
     v
 }
 
+/// Deterministic collision-free stream of 3-byte blocks `(a, b, 0xff)` (`a, b in 0..255`,
+/// supporting up to `255 * 255 * 3 = 195,075` bytes with zero 3-byte repeats).
+///
+/// With `len >= 65_275` (`w_size + max_dist + 1`), no match is ever found before the first
+/// window slide, so `match_start` is still `0` when `fill_window` subtracts `w_size`.
+pub fn unique_triples(len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len);
+    let mut idx = 0usize;
+    while out.len() < len {
+        let a = (idx / 255) as u8;
+        let b = (idx % 255) as u8;
+        out.push(a);
+        if out.len() < len {
+            out.push(b);
+        }
+        if out.len() < len {
+            out.push(0xff);
+        }
+        idx += 1;
+    }
+    out
+}
+
+/// Stale `match_start < w_size` when `fill_window` slides at `strstart == 65_274`:
+/// a 4-byte match at `32767 <-> 65268` is emitted before the slide, followed by two
+/// non-matching literals so `match_start == 32767` stays stale across the slide.
+pub fn slide_stale_match() -> Vec<u8> {
+    let mut v = vec![0u8; 65_535];
+    v[32767..32771].copy_from_slice(&[1, 2, 3, 4]);
+    v[65267] = 9;
+    v[65268..65272].copy_from_slice(&[1, 2, 3, 4]);
+    v[65272..65275].copy_from_slice(&[5, 6, 7]);
+    v
+}
+
+/// Live deferred match at exact `MAX_DIST` (`32767 <-> 65273`, distance `32_506`) across the
+/// first window slide (`strstart == 65_274`, `lookahead == 261 < MIN_LOOKAHEAD`):
+/// `fill_window` wraps `match_start` (`32767 - 32768 -> (IPos)-1`), and `deflate_slow` must
+/// recover distance `32_506` via wrapping subtraction in `tr_tally(strstart - 1 - prev_match)`.
+pub fn slide_maxdist_match() -> Vec<u8> {
+    let mut v = vec![0u8; 65_535];
+    v[32767..32771].copy_from_slice(&[1, 2, 3, 4]);
+    v[65272] = 5;
+    v[65273..65277].copy_from_slice(&[1, 2, 3, 4]);
+    v[65277] = 6;
+    v
+}
+
+/// Live deferred 4-byte match at `32767 <-> 65273` with `lookahead == MIN_MATCH` (3) after the
+/// window slide (`len == 65_277`), plus a hash-chain hit `[2, 3, 4, 8]` at `40_000`:
+/// `longest_match` finds no match longer than `prev_length == 4` (leaving wrapped `match_start`
+/// at `(IPos)-1`) and clamps its return value to `lookahead == 3`, exercising the `TOO_FAR`
+/// subtraction `strstart - match_start` as well as `fill_window` and `tr_tally`.
+pub fn slide_maxdist_toofar() -> Vec<u8> {
+    let mut v = vec![0u8; 65_277];
+    v[32767..32771].copy_from_slice(&[1, 2, 3, 4]);
+    v[40000..40004].copy_from_slice(&[2, 3, 4, 8]);
+    v[65272] = 5;
+    v[65273..65277].copy_from_slice(&[1, 2, 3, 4]);
+    v
+}
+
 /// Curated corpus covering every block-type / code path with a small golden footprint:
 /// stored / static / dynamic, single- vs multi-block (>16383 symbols), window sliding (>64 KiB),
 /// MIN_MATCH/MAX_MATCH boundaries, the deep-Huffman (bit-length overflow) path, and real CHD hunk
@@ -77,6 +139,9 @@ pub fn golden_corpus() -> Vec<(&'static str, Vec<u8>)> {
             })
             .collect()
     }));
+    xs.push(("slide-stale-match", slide_stale_match()));
+    xs.push(("slide-maxdist-match", slide_maxdist_match()));
+    xs.push(("slide-maxdist-toofar", slide_maxdist_toofar()));
 
     xs
 }
